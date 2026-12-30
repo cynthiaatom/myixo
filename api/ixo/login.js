@@ -1,5 +1,7 @@
 import {BASE,setSessionCookies} from '../../lib/ixo-client.js';
 const json=async r=>r.json().catch(()=>({}));
+// Closed until the provider's live email-code abuse controls have been qualified.
+const emailCodeApproved=()=>process.env.MYIXO_EMAIL_CODE_APPROVED==='1';
 const request=(path,options={})=>fetch(BASE+path,{...options,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(20000)});
 const post=(path,body)=>request(path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
 const options=async()=>{const r=await request('/auth/login-options');if(!r.ok)throw Error('options unavailable');return json(r)};
@@ -27,7 +29,7 @@ export default async function handler(req,res){
   try{
     if(req.method==='GET'){
       const d=await options();
-      return res.status(200).json({email_code_enabled:d.email_code_enabled===true&&!d.turnstile_site_key,google_auth_enabled:d.google_auth_enabled===true,security_check_required:!!d.turnstile_site_key});
+      return res.status(200).json({email_code_enabled:emailCodeApproved()&&d.email_code_enabled===true&&!d.turnstile_site_key,google_auth_enabled:d.google_auth_enabled===true,security_check_required:!!d.turnstile_site_key});
     }
     if(req.method!=='POST')return res.status(405).json({error:'Method not allowed'});
     // Browser requests must originate from this deployment. Provider controls remain authoritative.
@@ -37,6 +39,7 @@ export default async function handler(req,res){
     const {email,password,action='password',challenge_id,code}=req.body||{};
     const address=typeof email==='string'?email.trim():'';
     if(action==='request_code'){
+      if(!emailCodeApproved())return res.status(403).json({error:'Use password sign-in or the official iXo site.'});
       if(!address||address.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address))return res.status(400).json({error:'Enter your iXo email address.'});
       const d=await options();
       if(d.email_code_enabled!==true||d.turnstile_site_key)return res.status(403).json({error:'Email code sign-in requires the official iXo site.'});
@@ -47,6 +50,7 @@ export default async function handler(req,res){
       return res.status(200).json({challenge_id:data.challenge_id,resend_after:Math.max(30,Number(data.resend_after)||60)});
     }
     if(action==='confirm_code'){
+      if(!emailCodeApproved())return res.status(403).json({error:'Use password sign-in or the official iXo site.'});
       if(typeof challenge_id!=='string'||!challenge_id||challenge_id.length>1024||typeof code!=='string'||!/^[0-9]{6}$/.test(code))return res.status(400).json({error:'Enter the six-digit sign-in code.'});
       const d=await options();
       if(d.email_code_enabled!==true||d.turnstile_site_key)return res.status(403).json({error:'Complete the security check on the official iXo site.'});

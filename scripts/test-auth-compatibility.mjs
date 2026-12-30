@@ -3,6 +3,7 @@ import test from 'node:test';
 import login from '../api/ixo/login.js';
 import logout from '../api/ixo/logout.js';
 import {BASE} from '../lib/ixo-client.js';
+process.env.MYIXO_EMAIL_CODE_APPROVED='1';
 const host='myixo.vercel.app',headers={host,origin:'https://'+host};
 const options={email_code_enabled:true,google_auth_enabled:true,turnstile_site_key:null};
 function response(){return {headers:{},statusCode:0,body:null,setHeader(k,v){this.headers[k]=v},getHeader(k){return this.headers[k]},status(n){this.statusCode=n;return this},json(d){this.body=d;return this}}}
@@ -25,3 +26,15 @@ test('profile verification failure does not set cookies',async()=>{const r=await
 test('upstream rate limit honored and safe error returned',async()=>{const r=await run(login,{method:'POST',body:{email:user.email,password:'synthetic'}},[{path:'/auth/login',result:j({detail:'PRIVATE'},429,{'retry-after':'90'})}]);assert.equal(r.statusCode,429);assert.equal(r.headers['Retry-After'],'90');assert.doesNotMatch(JSON.stringify(r.body),/PRIVATE/)});
 test('network failure is sanitized',async()=>{const r=await run(login,{method:'POST',body:{email:user.email,password:'synthetic'}},[{path:'/auth/login',error:true}]);assert.equal(r.statusCode,502);assert.equal(r.headers['Set-Cookie'],undefined)});
 test('logout uses canonical base and clears all historical cookie paths',async()=>{const r=await run(logout,{method:'POST',headers:{...headers,cookie:'ixo_access=SYNTHETIC_ACCESS; ixo_refresh=SYNTHETIC_REFRESH'}},[{path:'/auth/logout',result:j({ok:true}),inspect:o=>assert.deepEqual(JSON.parse(o.body),{refresh_token:'SYNTHETIC_REFRESH'})}]);assert.equal(r.statusCode,200);assert.equal(r.headers['Set-Cookie'].length,3);assert.ok(r.headers['Set-Cookie'].every(c=>c.includes('Max-Age=0')))});
+
+test('email-code approval gate defaults closed',async()=>{
+  delete process.env.MYIXO_EMAIL_CODE_APPROVED;
+  try{
+    const opt=await run(login,{method:'GET'},[{path:'/auth/login-options',result:j(options)}]);
+    assert.equal(opt.body.email_code_enabled,false);
+    for(const action of ['request_code','confirm_code']){
+      const r=await run(login,{method:'POST',body:{action}},[]);
+      assert.equal(r.statusCode,403);
+    }
+  }finally{process.env.MYIXO_EMAIL_CODE_APPROVED='1'}
+});

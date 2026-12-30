@@ -21,3 +21,6 @@ browser cross-origin requests but are not a bot rate limiter.
 All changes are for review, not a production deployment.
 
 The deployed base already has 13 API modules (including the existing write-test endpoint). The legacy 12-function portability gate remains the default. Vercel's connected ATOM team reports Pro; for this exact project, run validation with MYIXO_API_FUNCTION_BUDGET=13. This raises no provider plan, budget or production setting. The new auth tests run in the normal validator.
+
+## Owner-authorized production release
+Preview POST login and subsequent authenticated map and briefing returned HTTP 200 on 2026-12-30 at 13:38 UTC. The public email-code proxy is default-disabled via MYIXO_EMAIL_CODE_APPROVED pending qualification of live anti-abuse limits. Password sign-in remains available. The official iXo site offers alternative methods. The Vercel firewall is enabled with no custom rules and bot protection off. No new spend or infrastructure. Preserve the prior production deployment for rollback; remove only superseded preview after production verification.
