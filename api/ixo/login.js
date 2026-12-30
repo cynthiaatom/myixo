@@ -2,14 +2,18 @@ import {BASE,setSessionCookies} from '../../lib/ixo-client.js';
 const json=async r=>r.json().catch(()=>({}));
 // Closed until the provider's live email-code abuse controls have been qualified.
 const emailCodeApproved=()=>process.env.MYIXO_EMAIL_CODE_APPROVED==='1';
+// Match the password endpoint observed in the official browser login. Do not retry
+// credentials against other origins on rejection, spoof browser headers or bypass provider controls.
+export const PASSWORD_LOGIN_URL='https://app.ixo.chat/api/v1/auth/login';
 const request=(path,options={})=>fetch(BASE+path,{...options,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(20000)});
+const passwordRequest=body=>fetch(PASSWORD_LOGIN_URL,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(20000)});
 const post=(path,body)=>request(path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
 const options=async()=>{const r=await request('/auth/login-options');if(!r.ok)throw Error('options unavailable');return json(r)};
 const safeError=(res,r,phase)=>{
   const status=r.status;
   const retry=Number(r.headers.get('retry-after'));
   if(status===429&&Number.isFinite(retry)&&retry>0)res.setHeader('Retry-After',String(Math.ceil(retry)));
-  const message=status===429?'Too many attempts. Please wait before trying again.':status>=500?'iXo authentication is temporarily unavailable.':phase==='password'&&status===401?'iXo declined password sign-in. Try an email sign-in code if available, or check your login on the official iXo site.':phase==='confirm'?'iXo could not verify this code. Check it or request a new code.':'iXo could not complete this sign-in request. Check the official iXo site.';
+  const message=status===429?'Too many attempts. Please wait before trying again.':status>=500?'iXo authentication is temporarily unavailable.':phase==='password'&&status===401?'iXo declined password sign-in. Check your login on the official iXo site. MY iXo could not establish a delegated session.':phase==='confirm'?'iXo could not verify this code. Check it or request a new code.':'iXo could not complete this sign-in request. Check the official iXo site.';
   return res.status(status>=400&&status<600?status:502).json({error:message,auth_status:status});
 };
 async function complete(res,r,phase){
@@ -59,6 +63,6 @@ export default async function handler(req,res){
     if(action!=='password')return res.status(400).json({error:'Unsupported sign-in method.'});
     if(!address||address.length>254||typeof password!=='string'||!password||password.length>4096)return res.status(400).json({error:'Email and password are required.'});
     const body=new URLSearchParams({username:address,password}).toString();
-    return await complete(res,await request('/auth/login',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body}),'password');
+    return await complete(res,await passwordRequest(body),'password');
   }catch{return res.status(502).json({error:'Could not reach iXo authentication securely. Please try later or sign in on the official iXo site.'})}
 }
