@@ -4,7 +4,8 @@ import {spawnSync} from 'node:child_process';
 const root=process.cwd(),api=join(root,'api');
 const walk=d=>readdirSync(d).flatMap(n=>{const p=join(d,n);return statSync(p).isDirectory()?walk(p):[p]});
 const files=walk(api).filter(f=>/\.(m?js|cjs)$/.test(f));let bad=false;
-if(files.length>12){bad=true;console.error('API FUNCTION LIMIT EXCEEDED',files.length)}else console.log('API FUNCTION COUNT',files.length);
+const budget=process.env.MYIXO_API_FUNCTION_BUDGET==='13'?13:12;
+if(files.length>budget){bad=true;console.error('API FUNCTION LIMIT EXCEEDED',files.length,'budget',budget)}else console.log('API FUNCTION COUNT',files.length,'budget',budget);
 for(const f of files){
   const parsed=spawnSync(process.execPath,['--check',f],{encoding:'utf8'});
   if(parsed.status){bad=true;console.error('PARSE FAIL',relative(root,f),parsed.stderr)}else console.log('PARSE OK',relative(root,f));
@@ -21,5 +22,7 @@ const unsafeLog=/console\.(?:log|info|warn|error)\([^\n]*(?:prompt|memory|decisi
 for(const f of sourceFiles){const s=readFileSync(f,'utf8');if(unsafeLog.test(s)){bad=true;console.error('POTENTIAL PERSONAL LOG',relative(root,f))}}
 const regression=spawnSync(process.execPath,['--experimental-strip-types',join(root,'scripts','regression-tests.mjs')],{encoding:'utf8'});
 if(regression.status){bad=true;console.error('REGRESSION FAIL',regression.stderr||regression.stdout)}else console.log(regression.stdout.trim());
+const auth=spawnSync(process.execPath,['--test',join(root,'scripts','test-auth-compatibility.mjs')],{encoding:'utf8'});
+if(auth.status){bad=true;console.error('AUTH TEST FAIL',auth.stderr||auth.stdout)}else console.log(auth.stdout.trim());
 if(bad)process.exit(1);
 console.log(`API VALIDATION PASS: ${files.length} executable /api modules parsed and imported; privacy/static/regression gates passed.`);

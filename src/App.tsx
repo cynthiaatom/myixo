@@ -730,6 +730,12 @@ export default function App(){
   const [previousLabel,setPreviousLabel]=useState(mapProgress(demoPersonalMap()).label);
   const [email,setEmail]=useState('');
   const [password,setPassword]=useState('');
+  const [authOptions,setAuthOptions]=useState<{email_code_enabled:boolean;google_auth_enabled:boolean;security_check_required:boolean}|null>(null);
+  const [authMode,setAuthMode]=useState<'password'|'code'>('password');
+  const [challenge,setChallenge]=useState('');
+  const [signInCode,setSignInCode]=useState('');
+  const [resendAt,setResendAt]=useState(0);
+  const [authClock,setAuthClock]=useState(0);
   const [user,setUser]=useState<User|null>(null);
   const [session,setSession]=useState<BriefingSession|null>(null);
   const [connecting,setConnecting]=useState(false);
@@ -897,13 +903,35 @@ export default function App(){
 
   useEffect(()=>{restore();return()=>eventSource.current?.close()},[]);
 
+  useEffect(()=>{
+    if(stage!=='connect'||user)return;
+    let active=true;
+    fetch('/api/ixo/login',{cache:'no-store'}).then(async r=>{if(r.ok&&active)setAuthOptions(await r.json())}).catch(()=>{});
+    return()=>{active=false};
+  },[stage,user]);
+  useEffect(()=>{
+    if(!resendAt)return;
+    const id=window.setInterval(()=>setAuthClock(Date.now()),1000);
+    return()=>window.clearInterval(id);
+  },[resendAt]);
+  const resetAuth=()=>{setChallenge('');setSignInCode('');setResendAt(0);setPassword('');setConnectError('')};
+  const requestSignInCode=async()=>{
+    if(connecting||Date.now()<resendAt)return;
+    setConnecting(true);setConnectError('');
+    try{
+      const r=await fetch('/api/ixo/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action:'request_code',email})});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok)throw Error(d.error||'Could not request a code');
+      setChallenge(d.challenge_id);setSignInCode('');setAuthClock(Date.now());setResendAt(Date.now()+1000*d.resend_after);
+    }catch(e:any){setConnectError(e.message||'Could not request a code')}finally{setConnecting(false)}
+  };
   const connect=async()=>{
     setConnecting(true);setConnectError('');
     try{
-      const r=await fetch('/api/ixo/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email,password})});
+      const r=await fetch('/api/ixo/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(authMode==='password'?{email,password}:{action:'confirm_code',challenge_id:challenge,code:signInCode})});
       const d=await r.json().catch(()=>({}));
       if(!r.ok)throw new Error(d.error||'Could not connect');
-      setUser(d.user);setPassword('');
+      setUser(d.user);resetAuth();
       setInitState('LOADING');
       try{await fetchMap();setInitState('READY')}catch(e:any){setMapReady(false);setInitState('PARTIAL');if(e?.code==='verified_email_required'){setVerifyError('');setVerifyOpen(true)}return}
       const current=await getBriefing().catch(()=>null);
@@ -968,7 +996,7 @@ export default function App(){
   const disconnect=async()=>{
     eventSource.current?.close();
     await fetch('/api/ixo/logout',{method:'POST'});
-    setUser(null);setSession(null);setMemory(null);setNativeContext(null);setEmail('');setPassword('');setModel(demoPersonalMap());setMapReady(false);setStage('hero');
+    setUser(null);setSession(null);setMemory(null);setNativeContext(null);setEmail('');resetAuth();setAuthMode('password');setModel(demoPersonalMap());setMapReady(false);setStage('hero');
   };
 
   const begin=async()=>{
@@ -1195,7 +1223,7 @@ export default function App(){
 
     {stage==='done'&&<section className="finish"><Map model={model} highlight={changed}/><div className="eyebrow">{user?'iXo BRIEFING COMPLETE':'PERSONAL MAP UPDATED'}</div><h2>{user?'Your iXo has a clearer picture of you.':'Your iXo knows more than it did 10 minutes ago.'}</h2><p>{user?(session?.completion_summary||'Your Personal Map will keep evolving as iXo learns from future conversations and connected context.'):'One continuously evolving understanding of you.'}</p><button className="primary" onClick={()=>setStage('hero')}>Return to My iXo &rarr;</button>{!user&&<button onClick={resetDemo}>Reset demo</button>}</section>}
 
-    {stage==='connect'&&<section className="panel connect"><div className="eyebrow">CONNECT MY iXo</div>{user?<><h2>Connected to your iXo</h2><p className="connectedAs">{user.full_name||user.email}</p><p>Your credentials are not stored in this browser. The connection uses secure, HttpOnly session cookies and automatically refreshes your iXo session when needed.</p><div className="actions"><button className="primary" onClick={()=>setStage('hero')}>Use My Personal Map &rarr;</button><button onClick={disconnect}>Disconnect</button></div></>:<><h2>Sign in to your iXo</h2><p>Use the same email and password you use for iXo. Your password is sent server-to-server to iXo for authentication and is not stored by this site.</p><div className="loginForm"><label>iXo email<input type="email" value={email} onChange={e=>setEmail(e.target.value)} autoComplete="username"/></label><label>iXo password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} autoComplete="current-password"/></label>{connectError&&<div className="connectError">{connectError}</div>}<button className="primary" disabled={connecting||!email||!password} onClick={connect}>{connecting?'Connecting...':'Connect My iXo '+String.fromCodePoint(0x2192)}</button></div><p className="securityNote">We never ask for API keys, browser cookies, or bearer tokens.</p><button onClick={()=>setStage('hero')}>&larr; Back</button></>}</section>}
+    {stage==='connect'&&<section className="panel connect"><div className="eyebrow">CONNECT MY iXo</div>{user?<><h2>Connected to your iXo</h2><p className="connectedAs">{user.full_name||user.email}</p><p>Your credentials are not stored in this browser. The connection uses secure, HttpOnly session cookies and automatically refreshes your iXo session when needed.</p><div className="actions"><button className="primary" onClick={()=>setStage('hero')}>Use My Personal Map &rarr;</button><button onClick={disconnect}>Disconnect</button></div></>:<><h2>Sign in to your iXo</h2><p>Connect using your existing iXo account. My iXo forwards authentication requests securely to iXo and does not store your password or sign-in code.</p><div className="loginForm">{authOptions?.email_code_enabled&&<div className="actions" role="group" aria-label="Sign-in method"><button type="button" disabled={connecting} aria-pressed={authMode==='password'} onClick={()=>{resetAuth();setAuthMode('password')}}>Password</button><button type="button" disabled={connecting} aria-pressed={authMode==='code'} onClick={()=>{resetAuth();setAuthMode('code')}}>Email sign-in code</button></div>}<label>iXo email<input type="email" value={email} onChange={e=>{setEmail(e.target.value);resetAuth()}} disabled={connecting} autoComplete="username"/></label>{authMode==='password'?<label>iXo password<input type="password" value={password} onChange={e=>setPassword(e.target.value)} autoComplete="current-password" disabled={connecting}/></label>:challenge?<label>Six-digit sign-in code<input inputMode="numeric" autoComplete="one-time-code" value={signInCode} maxLength={6} disabled={connecting} onChange={e=>setSignInCode(e.target.value.replace(/[^0-9]/g,''))}/></label>:<p>Request a code sent by iXo to your email address.</p>}{connectError&&<div className="connectError" role="alert">{connectError}</div>}{authMode==='password'?<button className="primary" disabled={connecting||!email.trim()||!password} onClick={connect}>{connecting?'Connecting...':'Connect My iXo '+String.fromCodePoint(0x2192)}</button>:challenge?<><button className="primary" disabled={connecting||signInCode.length!==6} onClick={connect}>{connecting?'Verifying...':'Verify code and connect'}</button><button disabled={connecting||authClock<resendAt} onClick={()=>void requestSignInCode()}>{authClock<resendAt?'Resend in '+Math.ceil((resendAt-authClock)/1000)+'s':'Resend code'}</button></>:<button className="primary" disabled={connecting||!email.trim()} onClick={()=>void requestSignInCode()}>{connecting?'Requesting...':'Send sign-in code'}</button>}<p><a href="https://app.ixo.chat/" target="_blank" rel="noopener noreferrer">Open official iXo sign-in</a>{authOptions?.google_auth_enabled?' (including Google sign-in)':''}. Signing in there does not automatically connect My iXo.</p></div><p className="securityNote">We never ask for API keys, browser cookies, or bearer tokens.</p><button disabled={connecting} onClick={()=>{resetAuth();setStage('hero')}}>&larr; Back</button></>}</section>}
 
     {(['hero','demo','done'].includes(stage))&&<section className="how"><div className="eyebrow">THE INTELLIGENCE LOOP</div><h2>One conversation. A clearer picture.</h2><div className="steps">{[['01','Adaptive questioning','iXo chooses the next high-information question from your current context.'],['02','Context & memory',"Your answer is saved into iXo's revisioned personal context."],['03','Personal Map update','The app waits for iXo to finish indexing before refreshing the map.'],['04','Living Personal Map','The map evolves as you do. It is never a life score.']].map(x=><div key={x[0]}><span>{x[0]}</span><h3>{x[1]}</h3><p>{x[2]}</p></div>)}</div></section>}
     {verifyOpen&&<div className="verifyOverlay"><section className="panel verifyPanel"><div className="eyebrow">CONTACT VERIFICATION</div><h2>Confirm your contact email</h2><p>This email is used only to satisfy iXo's contact verification requirement. It does not change your iXo login.</p>{verifyStep==='email'?<form className="verifyForm" onSubmit={e=>{e.preventDefault();if(!verifyBusy&&contactEmailValid)void sendVerification()}}><label>Contact email<input type="email" placeholder="name@example.com" value={contactEmail} onChange={e=>{setContactEmail(e.target.value);if(verifyError)setVerifyError('')}} autoComplete="email"/></label></form>:<label className="verifyField">Enter the 6-digit code<input type="text" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={verifyCode} onChange={e=>{const next=e.target.value.trim();if(/^[0-9]*$/.test(next)&&next.length<=6){setVerifyCode(next);if(verifyError)setVerifyError('')}}} onKeyDown={e=>{if(e.key==='Enter'&&!verifyBusy&&verificationCodeValid){e.preventDefault();void confirmVerification()}}} autoComplete="one-time-code"/></label>}{verifyError&&<div className="connectError">{verifyError}</div>}<div className="actions">{verifyStep==='email'?<button className="primary" disabled={verifyBusy||!contactEmailValid} onClick={sendVerification}>{verifyBusy?'Sending...':'Send verification code'}</button>:<button className="primary" disabled={verifyBusy||!verificationCodeValid} onClick={confirmVerification}>{verifyBusy?'Confirming...':'Confirm code'}</button>}<button disabled={verifyBusy} onClick={()=>{setVerifyOpen(false);setVerifyError('');setVerifyCode('')}}>Not now</button></div></section></div>}
